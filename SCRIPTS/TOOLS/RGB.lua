@@ -3,7 +3,8 @@
 local LED_DIR = "/SCRIPTS/RGBLED"
 local CFG_FILE = "/SCRIPTS/TOOLS/RGB.dat"
 -- Native "RGB Led" special function: loads <name>.lua from /SCRIPTS/RGBLED/
-local FUNC_RGB_LED = 25
+-- Prefer the firmware constant so a future enum shift does not break setup.
+local RGB_LED_FUNC = (type(FUNC_RGB_LED) == "number") and FUNC_RGB_LED or 25
 -- Fixed Special Function slot for the keeper script (SF64 = index 63)
 local SF_SLOT = 63
 local KEEPER_NAME = "rgbk"
@@ -12,6 +13,7 @@ local CUSTOM_PREFIX = "custom:"
 
 local exitRequested = false
 local noLvgl = false
+local noLeds = type(setRGBLedColor) ~= "function" or type(applyRGBLedColors) ~= "function"
 local selected = nil
 local subtitle = ""
 local buttons = {}
@@ -156,7 +158,7 @@ end
 local function keeperInstalled()
   if type(model.getCustomFunction) ~= "function" then return false end
   local cur = model.getCustomFunction(SF_SLOT)
-  return cur ~= nil and cur.func == FUNC_RGB_LED and cur.name == KEEPER_NAME and cur.active == 1
+  return cur ~= nil and cur.func == RGB_LED_FUNC and cur.name == KEEPER_NAME and cur.active == 1
 end
 
 -- Install the keeper Special Function once. After it exists (and is enabled)
@@ -169,7 +171,7 @@ local function ensureKeeper()
     return
   end
   local cur = model.getCustomFunction(SF_SLOT)
-  local ours = cur ~= nil and cur.func == FUNC_RGB_LED and cur.name == KEEPER_NAME
+  local ours = cur ~= nil and cur.func == RGB_LED_FUNC and cur.name == KEEPER_NAME
   if cur ~= nil and type(cur.func) == "number" and cur.func ~= 0 and not ours then
     lvgl.message({ title = "SF64 in use",
       message = "Special Function SF64 is already assigned to a different function. Free it to let the RGB LED tool use it." })
@@ -182,7 +184,7 @@ local function ensureKeeper()
   end
   model.setCustomFunction(SF_SLOT, {
     switch = onSwitch,
-    func = FUNC_RGB_LED,
+    func = RGB_LED_FUNC,
     name = KEEPER_NAME,
     active = 1,
   })
@@ -228,8 +230,10 @@ end
 local function selectMode(name)
   selected = name
   saveSelection(name)
-  preview(name)
-  ensureKeeper()
+  if not noLeds then
+    preview(name)
+    ensureKeeper()
+  end
   for key, _ in pairs(buttons) do
     setChecked(key, key == name)
   end
@@ -254,8 +258,14 @@ local function buildUi()
   local MARGIN = 8
   local GAP = 6
   local LABEL_H = 28
-
   local y = MARGIN
+
+  if noLeds then
+    pg:label({ x = MARGIN, y = y, w = W - 2 * MARGIN,
+      text = "This radio has no RGB LED strip (setRGBLedColor missing).",
+      color = COLOR_THEME_WARNING })
+    y = y + LABEL_H + GAP
+  end
 
   local offBtn = pg:button({ x = MARGIN, y = y, w = W - 2 * MARGIN, h = EH,
     text = "Off",
@@ -272,8 +282,9 @@ local function buildUi()
     text = "Setup Background Script on Model",
     color = function() return rgbValue({ r = 30, g = 120, b = 255 }, true) end,
     textColor = function() return rgbValue({ r = 30, g = 120, b = 255 }, false) end,
-    active = function() return not keeperInstalled() end,
+    active = function() return not noLeds and not keeperInstalled() end,
     press = function()
+      if noLeds then return end
       ensureKeeper()
       if keeperInstalled() then
         lvgl.message({ title = "Background Script Installed",
@@ -341,6 +352,11 @@ local function init()
   if ok and info and type(info) == "table" then
     subtitle = info.name or ""
   end
+  if type(BLING_LED_STRIP_LENGTH) == "number" and BLING_LED_STRIP_LENGTH > 0 then
+    subtitle = (subtitle ~= "" and (subtitle .. " · ") or "") .. tostring(BLING_LED_STRIP_LENGTH) .. " LEDs"
+  elseif type(LED_STRIP_LENGTH) == "number" and LED_STRIP_LENGTH > 0 then
+    subtitle = (subtitle ~= "" and (subtitle .. " · ") or "") .. tostring(LED_STRIP_LENGTH) .. " LEDs"
+  end
   if lvgl == nil then
     noLvgl = true
     return
@@ -365,7 +381,7 @@ local function run(event, touchState)
     end
     return 0
   end
-  if selected then
+  if not noLeds and selected then
     preview(selected)
   end
   if exitRequested then
